@@ -289,6 +289,8 @@ def convert_sheet(zin, src, dst, tr, groups, sst_path_lookup, log):
 
 
 def finish_sheet(dst, info, add_rows, new_last, filt_ref_fix=True):
+    """คืน (คอลัมน์เริ่ม, คอลัมน์จบ) ของ autoFilter ถ้ามี"""
+    found = []
     """แทรกแถวที่ต่อท้าย + แก้ dimension / autoFilter / filterMode / pageSetup (ไฟล์ใหญ่ ทำทีละก้อน)"""
     tmp = dst + ".tmp"
     with open(dst, "rb") as f, open(tmp, "wb") as w:
@@ -314,6 +316,9 @@ def finish_sheet(dst, info, add_rows, new_last, filt_ref_fix=True):
                 piece = piece.replace(b"@@APPEND@@", add_rows, 1)
             if b"</sheetData>" in piece:
                 a, b_ = piece.split(b"</sheetData>", 1)
+                mm = re.search(rb'<autoFilter ref="([A-Z]+)\d+:([A-Z]+)\d+"', b_)
+                if mm:
+                    found.append((mm.group(1).decode(), mm.group(2).decode()))
                 b_ = re.sub(rb"<autoFilter\b[^>]*?(?:/>|>.*?</autoFilter>)",
                             lambda m: re.sub(rb'^(<autoFilter ref="[A-Z]+\d+:[A-Z]+)\d+".*$',
                                              lambda x: x.group(1) + str(new_last).encode() + b'"/>', m.group(0), flags=re.S),
@@ -324,6 +329,7 @@ def finish_sheet(dst, info, add_rows, new_last, filt_ref_fix=True):
             if not d:
                 break
     os.replace(tmp, dst)
+    return found[0] if found else None
 
 
 # ------------------------------------------------------------------ CSR
@@ -409,6 +415,7 @@ def inject(out_path, tpl_path, years, csr_paths=(), log=print):
 
     # 2) ชีตปี
     new_files = []                      # (ชื่อชีต, path ชั่วคราว)
+    filters = {}
     latest_info = None
     for y in keep:
         dst = os.path.join(work, f"y{y}.xml")
@@ -418,14 +425,21 @@ def inject(out_path, tpl_path, years, csr_paths=(), log=print):
         if mine:
             head_s = info["head"] or b""
             ok_layout = bool(re.search(rb'<dimension ref="A1:Z\d+"', head_s))
-            lm = re.search(rb'<c r="Y\d+"[^>]*? t="s"><v>(\d+)</v>', info.get("last_raw", b""))
-            ly = re.search(rb'<c r="Z\d+"[^>]*><v>(\d+)</v>', info.get("last_raw", b""))
+            lr = info.get("last_raw", b"")
+            lm = re.search(rb'<c r="Y\d+"[^>]*? t="s"><v>(\d+)</v>', lr)
+            li = re.search(rb'<c r="Y\d+"[^>]*? t="inlineStr"><is><t[^>]*>([^<]*)</t>', lr)   # แถวที่แอปต่อท้ายไว้ก่อนหน้า
+            ly = re.search(rb'<c r="Z\d+"[^>]*><v>(\d+)</v>', lr)
             last_key = None
-            if lm and ly:
-                s = sst_lookup(tz, tpl_sst, [int(lm.group(1))])
-                mon = s.get(int(lm.group(1)), "").strip()
-                if mon in MONTHS:
-                    last_key = (int(ly.group(1)), MONTHS.index(mon))
+            buddhist = False
+            mon = None
+            if lm:
+                mon = sst_lookup(tz, tpl_sst, [int(lm.group(1))]).get(int(lm.group(1)), "").strip()
+            elif li:
+                mon = li.group(1).decode("utf-8").strip()
+            if mon in MONTHS and ly:
+                yy = int(ly.group(1))
+                buddhist = yy > 2400                  # บางเดือนคอลัมน์ ปี เป็น พ.ศ. (เช่น 2569)
+                last_key = (yy - 543 if buddhist else yy, MONTHS.index(mon))
             if not ok_layout or last_key is None:
                 log(f"! ชีต {y}: อ่านเดือนล่าสุดไม่ได้/โครงคอลัมน์ไม่ใช่ A..Z จึงไม่ต่อ CSR ในชีตนี้")
             else:
@@ -437,11 +451,15 @@ def inject(out_path, tpl_path, years, csr_paths=(), log=print):
                         continue
                     for vals in csr[key]:
                         r += 1
+                        vals = list(vals)
+                        if buddhist:
+                            vals[25] = key[0] + 543
                         parts.append(build_row(r, vals, info["row_tag"], info["styles"]))
                     log(f"  ชีต {y}: ต่อท้าย CSR {MONTHS[key[1]]} {len(csr[key]):,} แถว")
                 add, last = b"".join(parts), r
-        finish_sheet(dst, info, add, last)
+        filt = finish_sheet(dst, info, add, last)
         new_files.append((str(y), dst))
+        filters[str(y)] = (filt, last)
         latest_info = (info, last)
     # ชีตของปีใหม่ (ยังไม่มีในเทมเพลต) สร้างจากชีตปีล่าสุดที่มี
     if need_new and latest_info:
@@ -464,6 +482,7 @@ def inject(out_path, tpl_path, years, csr_paths=(), log=print):
                         + b'<autoFilter ref="A1:Z%d"/>' % r
                         + b'<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>')
             new_files.append((str(y), dst))
+            filters[str(y)] = (("A", "Z"), r)
         new_files.sort(key=lambda x: int(x[0]))
     tz.close()
 
@@ -481,7 +500,18 @@ def inject(out_path, tpl_path, years, csr_paths=(), log=print):
             li = d.get("localSheetId")
             if li is not None and int(li) >= pos:
                 d.set("localSheetId", str(int(li) + len(new_files)))
+    if dn is None:
+        dn = etree.Element(q("definedNames"))
+        anchor = wbx.find(q("calcPr"))
+        if anchor is not None:
+            anchor.addprevious(dn)
+        else:
+            wbx.append(dn)
     for j, (name, _) in enumerate(new_files):
+        flt, lastrow = filters.get(name, (None, 0))
+        if flt:
+            d = etree.SubElement(dn, q("definedName"), name="_xlnm._FilterDatabase", localSheetId=str(pos + j), hidden="1")
+            d.text = f"'{name}'!${flt[0]}$1:${flt[1]}${lastrow}"
         rid = f"rIdYR{rid_n + j}"
         el = etree.Element(q("sheet"))
         el.set("name", name); el.set("sheetId", str(maxid + 1 + j)); el.set("{%s}id" % RNS, rid)
