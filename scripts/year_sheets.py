@@ -327,21 +327,44 @@ def finish_sheet(dst, info, add_rows, new_last, filt_ref_fix=True):
 
 
 # ------------------------------------------------------------------ CSR
+HEADERS26 = ["วันที่เอกสาร", None, "เลขที่เอกสาร", "เลขที่เอกสารอ้างอิง", None, None, "รหัสลูกหนี้", "ชื่อลูกค้า",
+             "รหัสสินค้า", "บาร์โค้ด", "รายละเอียด", None, "จำนวนที่สั่ง", None, None, "จำนวนที่ส่ง", "หน่วย",
+             "ราคา/หน่วย", "อื่นๆ", "ส่วนลด", "ราคารวม", "จำนวนเงินมัดจำ", "พนักงานขาย", "สาขา", "เดือน", "ปี"]
+
+
 def load_csr_rows(paths):
-    """อ่านไฟล์ CSR  คืน {(ปี, เดือน0): [แถว 26 ค่า]}  (ใช้ตำแหน่งคอลัมน์ A..Z ตามที่ชีตปี 2026 ใช้)"""
+    """อ่านไฟล์ CSR  คืน {(ปี, เดือน0): [แถว 26 ค่า A..Z]}
+    จับคู่คอลัมน์ด้วย 'ชื่อหัวคอลัมน์' (CSR บางเดือนไม่มีคอลัมน์ว่าง/เดือน/ปี) ถ้าไม่มีเดือน/ปี ให้คำนวณจากวันที่เอกสาร"""
     import pandas as pd
     groups = {}
     for p in paths:
         df = pd.read_csv(p, dtype=str) if p.lower().endswith(".csv") else pd.read_excel(p)
-        if df.shape[1] < 26:
-            raise SystemExit(f"{os.path.basename(p)}: มีคอลัมน์ {df.shape[1]} (ต้องมี 26 คอลัมน์ A..Z ตามชีตปี)")
-        iy, im = 25, 24
-        for row in df.iloc[:, :26].values.tolist():
-            mon, yr = row[im], row[iy]
-            if not (isinstance(mon, str) and mon.strip() in MONTHS) or yr != yr or yr is None:
+        df.columns = [str(c).strip() for c in df.columns]
+        if "รหัสสินค้า" not in df.columns:
+            raise SystemExit(f"{os.path.basename(p)}: ไม่พบคอลัมน์ รหัสสินค้า")
+        pos = {h: i for i, h in enumerate(HEADERS26) if h}
+        cols = df.columns.tolist()
+        for row in df.to_dict("records"):
+            d = row.get("วันที่เอกสาร")
+            if isinstance(d, (int, float)) and d == d:
+                d = dt.datetime(1899, 12, 30) + dt.timedelta(days=float(d))
+            d = pd.to_datetime(d, errors="coerce")
+            mon, yr = row.get("เดือน"), row.get("ปี")
+            if isinstance(mon, str) and mon.strip() in MONTHS and yr == yr and yr is not None:
+                key = (int(float(yr)), MONTHS.index(mon.strip()))
+            elif d == d:
+                key = (int(d.year), int(d.month) - 1)
+            else:
                 continue
-            groups.setdefault((int(float(yr)), MONTHS.index(mon.strip())), []).append(
-                [None if (isinstance(v, float) and v != v) else v for v in row])
+            if row.get("รหัสสินค้า") != row.get("รหัสสินค้า") or row.get("รหัสสินค้า") is None:
+                continue
+            out = [None] * 26
+            for h, i in pos.items():
+                v = row.get(h)
+                out[i] = None if (isinstance(v, float) and v != v) else v
+            out[0] = d.to_pydatetime() if d == d else out[0]
+            out[24], out[25] = MONTHS[key[1]], key[0]
+            groups.setdefault(key, []).append(out)
     return groups
 
 
