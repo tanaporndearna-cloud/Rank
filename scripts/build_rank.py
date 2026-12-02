@@ -19,6 +19,7 @@ import openpyxl
 from openpyxl.utils import get_column_letter as L
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 TEMPLATE = os.path.join(HERE, "..", "assets", "rank_template.xlsx")
 MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
 # ลิสต์ Category ที่ตัดออก (จับด้วย IcCategoryCode ไม่สนตัวพิมพ์เล็ก/ใหญ่)
@@ -593,6 +594,7 @@ def main(argv=None):
     ap.add_argument("--cut-cats", help="ไฟล์ .txt ลิสต์ Category ตัดออก (บรรทัดละ 1 ค่า) ใช้แทนค่าเริ่มต้น")
     ap.add_argument("--out", required=True)
     ap.add_argument("--no-recalc", action="store_true")
+    ap.add_argument("--no-year-sheets", action="store_true", help="ไม่ใส่ชีตปี 2023-2026 จากเทมเพลตลงในไฟล์ผลลัพธ์")
     a = ap.parse_args(argv)
     k = a.month
 
@@ -670,6 +672,10 @@ def main(argv=None):
             print("คำนวณสูตรด้วย LibreOffice แล้ว")
         else:
             print("! ไม่พบ LibreOffice (เปิดใน Excel สูตรจะคำนวณเอง)")
+    if not a.no_year_sheets and tpl_src:          # ใส่ชีตปีของเทมเพลตกลับเข้าไป (ไม่ลบทิ้ง) + ต่อท้าย CSR
+        import year_sheets
+        print("ใส่ชีตปีจากเทมเพลตกลับเข้าไฟล์ผลลัพธ์ (ใช้เวลาสักครู่)...")
+        year_sheets.inject(a.out, tpl_src, set(years), a.csr, log=print)
     a6 = sum(1 for d in allr if d["av6"] >= 2.5); b6 = sum(1 for d in allr if 0.5 <= d["av6"] <= 2.49)
     c6 = sum(1 for d in allr if 0.1 <= d["av6"] <= 0.49)
     print(f"\nสรุป Rank-สินค้าทั้งหมด: A={a6:,} B={b6:,} C={c6:,} (มียอดขาย {a6+b6+c6:,}) D={len(allr)-a6-b6-c6:,}")
