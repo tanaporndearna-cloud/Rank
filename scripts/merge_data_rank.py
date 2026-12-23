@@ -129,9 +129,11 @@ def read_prev(path):
 # ---------------------------------------------------------------- เติมยี่ห้อ/รุ่น
 def build_inferer(prev):
     m2b = collections.defaultdict(collections.Counter)
-    for b, m in zip(prev["ยี่ห้อ"].astype(str).str.strip().str.upper(),
-                    prev["รุ่น"].astype(str).str.strip()):
-        if m and m not in SKIP_BRAND:
+    def _s(v):          # ช่องว่าง/NaN -> ""
+        return "" if pd.isna(v) else str(v).strip()
+    for b, m in zip((_s(v).upper() for v in prev["ยี่ห้อ"]),
+                    (_s(v) for v in prev["รุ่น"])):
+        if b and m and m.lower() != "nan" and m not in SKIP_BRAND:
             m2b[m.upper()][b] += 1
     models = sorted(m2b, key=len, reverse=True)
 
