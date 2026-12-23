@@ -103,6 +103,9 @@ def read_master_sales(path):
     return sales
 
 
+CSR_KEYS = []          # (ปี, เดือน0) ทุกเดือนที่พบในไฟล์ CSR  ใช้หาว่ากำลังจัด Rank เดือนไหน
+
+
 def read_csr(path, sales):
     """ต่อท้ายยอดขายจากไฟล์ CSR ใหม่ (แทนที่เดือนที่ซ้ำ ไม่ให้นับซ้ำ)"""
     import pandas as pd
@@ -115,7 +118,8 @@ def read_csr(path, sales):
     def ym(row):
         m, y = row.get("เดือน"), row.get("ปี")
         if isinstance(m, str) and m.strip() in MONTHS and y == y and y is not None:
-            return int(float(y)), MONTHS.index(m.strip())
+            yy = int(float(y))
+            return (yy - 543 if yy > 2400 else yy), MONTHS.index(m.strip())      # รองรับปี พ.ศ.
         d = row.get("วันที่เอกสาร")
         if isinstance(d, (int, float)) and d == d:
             d = dt.datetime(1899, 12, 30) + dt.timedelta(days=float(d))
@@ -130,6 +134,7 @@ def read_csr(path, sales):
             continue
         d = new[k].setdefault(str(code).lower(), [0.0, 0.0])
         d[0] += num(row.get("จำนวนที่สั่ง")); d[1] += num(row.get("ราคารวม"))
+    CSR_KEYS.extend(new.keys())
     for k, v in sorted(new.items()):
         old = len(sales.get(k, {}))
         sales[k] = v
@@ -588,15 +593,14 @@ def main(argv=None):
     ap.add_argument("--sales-cache", help="ไฟล์ .json.gz เก็บยอดขายที่อ่านแล้ว (ไม่ต้องอ่านไฟล์ใหญ่ซ้ำ)")
     ap.add_argument("--template", help="ไฟล์เทมเพลต Rank (ไม่ใส่ = ใช้ --master หรือเทมเพลตที่ติดมากับสกิล)")
     ap.add_argument("--csr", nargs="*", default=[], help="ไฟล์ CSR เดือนใหม่ที่จะต่อท้ายปีนั้น")
-    ap.add_argument("--year", type=int, required=True)
+    ap.add_argument("--year", type=int, help="ปี ค.ศ. (ไม่ใส่ = ใช้เดือนล่าสุดจากไฟล์ CSR)")
     ap.add_argument("--keep-years", type=int, default=4, help="จำนวนปีที่แสดง (ปีล่าสุดย้อนหลัง) ค่าเริ่มต้น 4")
-    ap.add_argument("--month", type=int, required=True, help="เดือนที่จัด Rank 1-12")
+    ap.add_argument("--month", type=int, help="เดือนที่จัด Rank 1-12 (ไม่ใส่ = ใช้เดือนล่าสุดจากไฟล์ CSR)")
     ap.add_argument("--cut-cats", help="ไฟล์ .txt ลิสต์ Category ตัดออก (บรรทัดละ 1 ค่า) ใช้แทนค่าเริ่มต้น")
     ap.add_argument("--out", required=True)
     ap.add_argument("--no-recalc", action="store_true")
     ap.add_argument("--no-year-sheets", action="store_true", help="ไม่ใส่ชีตปี 2023-2026 จากเทมเพลตลงในไฟล์ผลลัพธ์")
     a = ap.parse_args(argv)
-    k = a.month
 
     # 1) ยอดขาย
     if a.sales_cache and os.path.exists(a.sales_cache):
@@ -612,6 +616,13 @@ def main(argv=None):
         sales = read_csr(p, sales)
     if a.sales_cache:
         save_sales(sales, a.sales_cache)
+    if a.year is None or a.month is None:           # หาเดือนที่จัด Rank จาก CSR (เดือนล่าสุดที่พบ)
+        if not CSR_KEYS:
+            sys.exit("ไม่ได้ระบุปี/เดือน และไม่พบเดือนในไฟล์ CSR (ต้องมีคอลัมน์ เดือน/ปี หรือ วันที่เอกสาร)")
+        py, pm = max(CSR_KEYS)
+        a.year, a.month = py, pm + 1
+        print(f"เดือนที่จัด Rank: {a.month:02d}/{a.year} (ตามไฟล์ CSR เดือนล่าสุด)")
+    k = a.month
     yrs = sorted({y for y, _ in sales} | {a.year})
     years = [y for y in yrs if y <= a.year][-a.keep_years:]   # เก็บ N ปีล่าสุด เช่น 2027 -> 2024-2027
     if not any(key[0] == a.year and key[1] == k - 1 for key in sales):
