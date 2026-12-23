@@ -156,15 +156,12 @@ def page_rank():
                            help="ใช้เป็นต้นแบบหน้าตา และเป็นแหล่งยอดขายย้อนหลัง")
     csr = st.file_uploader("CSR เดือนใหม่ (xlsx / csv) ใส่ได้หลายไฟล์", type=["xlsx", "csv"],
                            accept_multiple_files=True, key="csr")
-    c1, c2 = st.columns(2)
-    year = c1.number_input("ปี (ค.ศ.)", 2023, 2100, 2026)
-    month = c2.selectbox("เดือนที่จัด Rank", list(range(1, 13)), index=8,
-                         format_func=lambda m: f"{m:02d} ({MONTH_NAMES[m - 1]})")
+    st.caption("ปีและเดือนที่จัด Rank ใช้ตามเดือนล่าสุดในไฟล์ CSR ที่ใส่ (ไม่ต้องเลือก)")
     with st.expander("ลิสต์ Category ที่ตัดออก (แก้ได้ บรรทัดละ 1 ค่า)"):
         cuts = st.text_area("Category", "\n".join(build_rank.CUT_CATS), height=220, label_visibility="collapsed")
 
     have_dr = dr_up is not None or (has1 and src.startswith("ใช้"))
-    if st.button("▶ จัด Rank", type="primary", disabled=not (have_dr and tpl)):
+    if st.button("▶ จัด Rank", type="primary", disabled=not (have_dr and tpl and csr)):
         with tempfile.TemporaryDirectory() as d:
             with st.status("กำลังคำนวณ (ใช้เวลาประมาณ 3-6 นาที)...", expanded=True) as status:
                 if dr_up is not None:
@@ -174,14 +171,14 @@ def page_rank():
                     with open(dr_path, "wb") as f:
                         f.write(st.session_state["dr_bytes"])
                 tpl_path = save_upload(tpl, d, "template.xlsx")
-                args = ["--data", dr_path, "--year", str(int(year)), "--month", str(month), "--template", tpl_path]
+                args = ["--data", dr_path, "--template", tpl_path]
                 args += ["--master", tpl_path]
                 if csr:
                     args += ["--csr"] + [save_upload(c, d, f"csr{i}_{c.name}") for i, c in enumerate(csr)]
                 cuts_path = os.path.join(d, "cuts.txt")
                 with open(cuts_path, "w", encoding="utf-8") as f:
                     f.write("\n".join(x.strip() for x in cuts.splitlines() if x.strip()))
-                out = os.path.join(d, f"Rank{month:02d}_{int(year)}.xlsx")
+                out = os.path.join(d, "rank_out.xlsx")
                 args += ["--cut-cats", cuts_path, "--out", out, "--no-recalc"]
                 ok, log = run(build_rank.main, args)
                 st.session_state["rk_log"] = log
@@ -189,7 +186,8 @@ def page_rank():
                 if ok:
                     with open(out, "rb") as f:
                         st.session_state["rk_bytes"] = f.read()
-                    st.session_state["rk_name"] = os.path.basename(out)
+                    mm = re.search(r"เดือนที่จัด Rank: (\d+)/(\d{4})", log)
+                    st.session_state["rk_name"] = f"Rank{mm.group(1)}_{mm.group(2)}.xlsx" if mm else "Rank_output.xlsx"
                     status.update(label="จัด Rank เสร็จแล้ว", state="complete")
                 else:
                     status.update(label="มีข้อผิดพลาด", state="error")
