@@ -154,8 +154,6 @@ def page_rank():
 
     tpl = st.file_uploader("เทมเพลต Rank (ไฟล์ Rank เดือนก่อน ที่มีชีตยอดขายรายปี)", type=["xlsx"], key="tpl",
                            help="ใช้เป็นต้นแบบหน้าตา และเป็นแหล่งยอดขายย้อนหลัง")
-    cache = st.file_uploader("ยอดขายที่เก็บไว้แล้ว (.json.gz) ไม่ใส่ก็ได้", type=["gz"], key="cache",
-                             help="ไฟล์ที่ระบบให้ดาวน์โหลดไว้ครั้งก่อน ช่วยข้ามการอ่านชีตปีที่ใหญ่ (ประหยัดเวลา)")
     csr = st.file_uploader("CSR เดือนใหม่ (xlsx / csv) ใส่ได้หลายไฟล์", type=["xlsx", "csv"],
                            accept_multiple_files=True, key="csr")
     c1, c2 = st.columns(2)
@@ -166,7 +164,7 @@ def page_rank():
         cuts = st.text_area("Category", "\n".join(build_rank.CUT_CATS), height=220, label_visibility="collapsed")
 
     have_dr = dr_up is not None or (has1 and src.startswith("ใช้"))
-    if st.button("▶ จัด Rank", type="primary", disabled=not (have_dr and (tpl or cache))):
+    if st.button("▶ จัด Rank", type="primary", disabled=not (have_dr and tpl)):
         with tempfile.TemporaryDirectory() as d:
             with st.status("กำลังคำนวณ (ใช้เวลาประมาณ 3-6 นาที)...", expanded=True) as status:
                 if dr_up is not None:
@@ -175,16 +173,9 @@ def page_rank():
                     dr_path = os.path.join(d, "data_rank.xlsx")
                     with open(dr_path, "wb") as f:
                         f.write(st.session_state["dr_bytes"])
-                args = ["--data", dr_path, "--year", str(int(year)), "--month", str(month)]
-                if tpl is not None:
-                    tpl_path = save_upload(tpl, d, "template.xlsx")
-                    args += ["--template", tpl_path]
-                cache_path = os.path.join(d, "sales.json.gz")
-                if cache is not None:
-                    save_upload(cache, d, "sales.json.gz")
-                else:
-                    args += ["--master", tpl_path]
-                args += ["--sales-cache", cache_path]
+                tpl_path = save_upload(tpl, d, "template.xlsx")
+                args = ["--data", dr_path, "--year", str(int(year)), "--month", str(month), "--template", tpl_path]
+                args += ["--master", tpl_path]
                 if csr:
                     args += ["--csr"] + [save_upload(c, d, f"csr{i}_{c.name}") for i, c in enumerate(csr)]
                 cuts_path = os.path.join(d, "cuts.txt")
@@ -199,8 +190,6 @@ def page_rank():
                     with open(out, "rb") as f:
                         st.session_state["rk_bytes"] = f.read()
                     st.session_state["rk_name"] = os.path.basename(out)
-                    with open(cache_path, "rb") as f:
-                        st.session_state["rk_cache"] = f.read()
                     status.update(label="จัด Rank เสร็จแล้ว", state="complete")
                 else:
                     status.update(label="มีข้อผิดพลาด", state="error")
@@ -218,8 +207,6 @@ def page_rank():
         st.download_button("⬇ ดาวน์โหลด " + st.session_state["rk_name"], st.session_state["rk_bytes"],
                            file_name=st.session_state["rk_name"],
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        st.download_button("⬇ เก็บยอดขายล่าสุด (.json.gz) ไว้ใช้เดือนหน้า", st.session_state["rk_cache"],
-                           file_name="sales.json.gz", mime="application/gzip")
 
 
 # ------------------------------------------------------------------ หลัก
